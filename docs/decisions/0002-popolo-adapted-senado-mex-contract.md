@@ -20,7 +20,7 @@ El contrato acepta una representación conservadora con estas decisiones explíc
 - No se inventan `motion`, `motion_text` ni `title` cuando la fuente no los contiene; los eventos usan `label` técnico.
 - `organizations.classification` queda limitado a una taxonomía mínima permitida: `legislature`, `legislative_term`, `party`.
 - Las `memberships` actuales son planas/conservadoras: conectan personas con el Senado como institución; la mejora semántica por legislatura, partido y temporalidad queda pendiente.
-- Los campos locales existentes se documentan como extensiones pragmáticas actuales; el roadmap es mover extensiones locales nuevas o normalizadas bajo namespace conceptual `senado_mx.*`.
+- Los campos locales existentes se documentan como extensiones pragmáticas de compatibilidad y trazabilidad; cualquier extensión nueva debe documentarse en el contrato antes de considerarse contractual.
 - Las opciones de voto permitidas son `yes`, `no`, `abstain`, `absent_official_commission`, `unknown`.
 - `unknown` es warning cuando proviene de voto vacío o no informativo; una opción fuera del vocabulario permitido es error.
 - Si un evento tiene votos, sus `counts` deben coincidir con los votos asociados. Eventos sin votos son warning, no error.

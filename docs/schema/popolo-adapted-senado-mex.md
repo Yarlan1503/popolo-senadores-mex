@@ -1,10 +1,10 @@
 # Contrato `popolo-adapted/senado-mex`
 
-Este documento describe el contrato pragmático de la representación Popolo adaptada generada por `popolo-senadores-mex` desde la fuente operativa `../camara-senadores-mex/senado.db`.
+Este documento define el contrato técnico vigente de la representación Popolo adaptada generada por `popolo-senadores-mex` desde la fuente operativa `../camara-senadores-mex/senado.db`.
 
-No es Popolo estricto. Es una adaptación conservadora para preservar trazabilidad hacia la fuente del Senado mexicano sin inventar datos que no existen en el SQLite fuente.
+No es Popolo estricto: es una adaptación conservadora para preservar trazabilidad hacia la fuente del Senado mexicano sin inventar datos ausentes en el SQLite fuente.
 
-El JSON y el SQLite exportado comparten esta representación lógica. El SQLite es una capa relacional derivada desde el Popolo adaptado ya transformado; no es una fuente nueva ni reinterpreta `senado.db`. El JSON full sigue siendo snapshot portable/auditable, mientras que el SQLite derivado es la capa práctica para consulta/análisis local. Parquet/DuckDB no forman parte del contrato implementado.
+El JSON y el SQLite exportado comparten la misma representación lógica. El SQLite derivado se materializa desde el Popolo adaptado ya transformado; no es una fuente nueva ni reinterpreta `senado.db`. El JSON full funciona como snapshot portable/auditable y el SQLite derivado como capa práctica para consulta/análisis local. Parquet y DuckDB no forman parte del contrato implementado.
 
 ## Fuente runtime
 
@@ -49,7 +49,7 @@ Interpretación prohibida:
 
 ## Extensiones locales
 
-El export actual conserva campos locales por trazabilidad, por ejemplo:
+El export conserva campos locales por trazabilidad. Estos campos son parte del contrato mientras existan en los artefactos generados:
 
 - `raw_option`
 - `party_raw`
@@ -64,7 +64,7 @@ El export actual conserva campos locales por trazabilidad, por ejemplo:
 - `extras.scraped_at`
 - `extras.legislature`
 
-Roadmap: las extensiones locales nuevas o normalizadas deben moverse gradualmente al namespace conceptual `senado_mx.*` o documentarse explícitamente si permanecen como campos pragmáticos por compatibilidad.
+Las extensiones locales deben interpretarse como campos pragmáticos de compatibilidad y trazabilidad, no como vocabulario Popolo estándar. Cualquier extensión nueva debe documentarse aquí antes de considerarse contractual.
 
 ## `organizations`
 
@@ -84,13 +84,13 @@ Partidos vacíos, ausentes o no normalizables son warning: no deben bloquear el 
 
 ## `memberships`
 
-Las `memberships` actuales son conservadoras/planas:
+Las `memberships` son conservadoras/planas:
 
 - Conectan `person_id` con `organization/senado`.
 - Usan `role: "senator"`.
-- No modelan aún pertenencia partidista, intervalos temporales, legislatura específica ni cambios históricos.
+- No modelan pertenencia partidista, intervalos temporales, legislatura específica ni cambios históricos.
 
-La mejora semántica queda pendiente y debe hacerse en fase separada.
+Cualquier cambio a esta semántica requiere actualizar este contrato y, si altera decisiones de diseño, registrar una decisión en ADR.
 
 ## `vote_events`
 
@@ -160,7 +160,7 @@ Reglas de alcance:
 - Se construye desde la misma transformación usada por el JSON (`build_popolo`), antes de escribir tablas.
 - Conserva extensiones y listas Popolo/locales en columnas JSON auxiliares cuando no son columnas relacionales principales.
 - Aplica claves foráneas, vocabularios cerrados para `organizations.classification` y `votes.option`, e índice básico para consultas frecuentes.
-- `validate-sqlite` valida integridad interna del archivo exportado; no reemplaza la validación contra la fuente (`validate --db ... --input ...`).
+- `validate-sqlite` valida integridad interna del archivo exportado; no reemplaza la validación JSON contra la fuente (`validate --db ... --input ...`).
 - No hay export Parquet ni DuckDB en esta versión.
 
 ## Warnings vs errors
@@ -195,7 +195,7 @@ En sample:
 - Sirve para smoke checks rápidos.
 - No prueba cobertura total del dataset.
 
-Comandos compatibles existentes:
+Comandos compatibles:
 
 ```bash
 uv run popolo-senadores export \
@@ -209,11 +209,11 @@ uv run popolo-senadores validate \
 
 uv run popolo-senadores export-sqlite \
   --db ../camara-senadores-mex/senado.db \
-  --out outputs/popolo-senadores.sqlite \
+  --out outputs/popolo.db \
   --limit-votaciones 3
 
 uv run popolo-senadores validate-sqlite \
-  --input outputs/popolo-senadores.sqlite
+  --input outputs/popolo.db
 ```
 
 ### Full
@@ -226,13 +226,14 @@ En full:
 - Puede generar artefactos grandes bajo `outputs/`.
 - El JSON full es snapshot portable/auditable; para análisis local, preferir el SQLite derivado.
 
-## Roadmap de validación
+## Validación implementada
 
-Fases futuras deben fortalecer `validate.py` para cubrir explícitamente:
+La validación vigente debe tratar como contrato verificable:
 
 - Taxonomía de `organizations.classification`.
-- Integridad referencial de `organizations`, `memberships`, `persons`, `vote_events` y `votes`.
-- Vocabulario cerrado de `votes.option` con warning específico para `unknown`.
-- Warning para eventos sin votos.
-- Warning para partidos vacíos y perfiles incompletos.
-- Fixtures de edge cases conocidos: votos vacíos, partidos vacíos, personas sin perfil y votaciones sin votos.
+- Integridad referencial entre `organizations`, `memberships`, `persons`, `vote_events` y `votes`.
+- Vocabulario cerrado de `votes.option`, con warning específico para `unknown` cuando derive de fuente vacía/no informativa.
+- Consistencia de `counts` contra votos exportados.
+- Warnings para eventos sin votos, partidos vacíos/no normalizables, perfiles incompletos y metadata fuente incompleta que no rompa referencias.
+
+La validación SQLite cubre integridad interna de la capa derivada. La validación JSON contra fuente sigue siendo la referencia para comprobar correspondencia con `senado.db`.
