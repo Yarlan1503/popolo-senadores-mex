@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from popolo_senadores.sqlite_writer import write_sqlite
 from popolo_senadores.transform import build_popolo
 
 
@@ -35,4 +36,16 @@ def export_popolo(
     data = build_popolo(db_path, limit_votaciones=limit_votaciones)
     if output_path is not None:
         write_json(data, output_path, indent=indent)
+    return data
+
+
+def export_sqlite(
+    db_path: str | Path,
+    output_path: str | Path,
+    *,
+    limit_votaciones: int | None = None,
+) -> dict[str, Any]:
+    """Construye Popolo adaptado y lo escribe como SQLite relacional."""
+    data = build_popolo(db_path, limit_votaciones=limit_votaciones)
+    write_sqlite(data, output_path)
     return data

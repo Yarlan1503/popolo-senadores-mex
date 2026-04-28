@@ -1,10 +1,10 @@
 # Popolo Senadores México
 
-ETL standalone para convertir datos SQLite del Senado de México a una salida JSON Popolo adaptada.
+ETL standalone para convertir datos SQLite del Senado de México a salidas Popolo adaptadas: JSON portable/auditable y SQLite relacional derivado para análisis local.
 
 ## Estado
 
-Implementación incremental con lectura read-only de la fuente, export JSON y validación contra conteos fuente. La salida se declara como **Popolo adaptado/pragmático**, no Popolo estricto.
+Implementación incremental con lectura read-only de la fuente, export JSON, export SQLite derivado y validación. La salida se declara como **Popolo adaptado/pragmático**, no Popolo estricto.
 
 Contrato vigente: [`docs/schema/popolo-adapted-senado-mex.md`](docs/schema/popolo-adapted-senado-mex.md).
 
@@ -12,10 +12,12 @@ Contrato vigente: [`docs/schema/popolo-adapted-senado-mex.md`](docs/schema/popol
 
 - Proyecto standalone: no depende de Observatorio Congreso ni de otros sistemas legacy.
 - Fuente operativa runtime: `/home/cachorro/Documentos/Proyectos/camara-senadores-mex/senado.db`.
+- La capa SQLite exportada se deriva del Popolo adaptado ya transformado; no reinterpreta la fuente Senado.
+- El JSON full sigue siendo snapshot portable/auditable; no es la capa principal para análisis local.
+- Parquet/DuckDB no están implementados.
 - Observatorio Congreso es antecedente conceptual legacy, no dependencia runtime ni fuente.
 - La fuente SQLite se usa únicamente en modo read-only.
-- No inicializar git por ahora.
-- Mantener outputs pesados fuera de versionado.
+- No versionar outputs pesados ni modificar configuración/remotes de git como parte del ETL.
 - `senador_id` es ID operativo local del dataset, no identidad universal.
 - No inventar `motion`, `motion_text` ni `title`.
 - `organizations.classification` usa taxonomía mínima: `legislature`, `legislative_term`, `party`.
@@ -41,13 +43,25 @@ uv run popolo-senadores export \
 uv run popolo-senadores validate \
   --db ../camara-senadores-mex/senado.db \
   --input outputs/sample-popolo.json
+
+# Materializar SQLite relacional derivado para análisis local
+uv run popolo-senadores export-sqlite \
+  --db ../camara-senadores-mex/senado.db \
+  --out outputs/popolo-senadores.sqlite \
+  --limit-votaciones 3
+
+# Validar integridad interna del SQLite derivado
+uv run popolo-senadores validate-sqlite \
+  --input outputs/popolo-senadores.sqlite
 ```
 
 `--indent 0` escribe JSON minimizado; por defecto usa indentación de 2 espacios.
 
-### Fase actual: solo sample/documentación
+`validate-sqlite` valida tablas requeridas, `PRAGMA foreign_key_check`, `PRAGMA integrity_check`, vocabularios contractuales y duplicados voto-evento/votante. No compara cobertura contra `senado.db`; esa validación sigue correspondiendo a `validate` sobre JSON.
 
-En esta fase no ejecutar export full ni generar `outputs/popolo-full.json`. El comando full es compatible con el CLI, pero queda pendiente hasta autorización explícita y validación fortalecida.
+### Artefactos de análisis
+
+El flujo recomendado para análisis local es generar un SQLite derivado con `export-sqlite` desde la transformación Popolo adaptada. El JSON full, cuando se genere, debe tratarse como snapshot portable/auditable y no como formato principal de consulta analítica.
 
 El modo `validate` distingue:
 
@@ -62,7 +76,7 @@ Contrato de severidad esperado:
 ## Outputs
 
 - Los exports completos pueden ser grandes: no versionarlos.
-- Usar `outputs/` para artefactos locales de smoke checks; mantenerlos fuera de git.
+- Usar `outputs/` para artefactos locales de smoke checks y análisis (`*.json`, `*.sqlite`, `*.db`); mantenerlos fuera de git.
 - Si se genera un sample temporal para validar, documentar si se deja en disco o borrarlo.
 
 ## Desarrollo

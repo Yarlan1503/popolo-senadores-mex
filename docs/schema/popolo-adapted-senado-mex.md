@@ -1,8 +1,10 @@
 # Contrato `popolo-adapted/senado-mex`
 
-Este documento describe el contrato pragmático del JSON generado por `popolo-senadores-mex` desde la fuente operativa `../camara-senadores-mex/senado.db`.
+Este documento describe el contrato pragmático de la representación Popolo adaptada generada por `popolo-senadores-mex` desde la fuente operativa `../camara-senadores-mex/senado.db`.
 
-No es Popolo estricto. Es una adaptación conservadora para preservar trazabilidad hacia la fuente del Senado mexicano sin inventar datos que no existen en el SQLite.
+No es Popolo estricto. Es una adaptación conservadora para preservar trazabilidad hacia la fuente del Senado mexicano sin inventar datos que no existen en el SQLite fuente.
+
+El JSON y el SQLite exportado comparten esta representación lógica. El SQLite es una capa relacional derivada desde el Popolo adaptado ya transformado; no es una fuente nueva ni reinterpreta `senado.db`. El JSON full sigue siendo snapshot portable/auditable, mientras que el SQLite derivado es la capa práctica para consulta/análisis local. Parquet/DuckDB no forman parte del contrato implementado.
 
 ## Fuente runtime
 
@@ -11,7 +13,7 @@ No es Popolo estricto. Es una adaptación conservadora para preservar trazabilid
 - **No dependencia runtime**: Observatorio Congreso es legacy conceptual, no fuente ni dependencia de ejecución.
 - **Paquete**: `src/popolo_senadores/`.
 
-## Estructura raíz
+## Estructura raíz JSON
 
 El export produce un objeto JSON con estas colecciones:
 
@@ -142,6 +144,25 @@ Para eventos sin votos asociados:
 - Debe emitirse warning o registrarse como caso pendiente.
 - No debe bloquear como error si la ausencia está en la fuente y no es una ruptura referencial del export.
 
+## Capa SQLite derivada
+
+`export-sqlite` materializa la representación Popolo adaptada en tablas relacionales:
+
+- `metadata`
+- `persons`
+- `organizations`
+- `memberships`
+- `vote_events`
+- `votes`
+
+Reglas de alcance:
+
+- Se construye desde la misma transformación usada por el JSON (`build_popolo`), antes de escribir tablas.
+- Conserva extensiones y listas Popolo/locales en columnas JSON auxiliares cuando no son columnas relacionales principales.
+- Aplica claves foráneas, vocabularios cerrados para `organizations.classification` y `votes.option`, e índice básico para consultas frecuentes.
+- `validate-sqlite` valida integridad interna del archivo exportado; no reemplaza la validación contra la fuente (`validate --db ... --input ...`).
+- No hay export Parquet ni DuckDB en esta versión.
+
 ## Warnings vs errors
 
 ### Warnings
@@ -174,7 +195,7 @@ En sample:
 - Sirve para smoke checks rápidos.
 - No prueba cobertura total del dataset.
 
-Comando compatible existente:
+Comandos compatibles existentes:
 
 ```bash
 uv run popolo-senadores export \
@@ -185,6 +206,14 @@ uv run popolo-senadores export \
 uv run popolo-senadores validate \
   --db ../camara-senadores-mex/senado.db \
   --input outputs/sample-popolo.json
+
+uv run popolo-senadores export-sqlite \
+  --db ../camara-senadores-mex/senado.db \
+  --out outputs/popolo-senadores.sqlite \
+  --limit-votaciones 3
+
+uv run popolo-senadores validate-sqlite \
+  --input outputs/popolo-senadores.sqlite
 ```
 
 ### Full
@@ -195,7 +224,7 @@ En full:
 
 - Los conteos de `vote_events`, `votes` y `persons` deben coincidir con el universo fuente esperado.
 - Puede generar artefactos grandes bajo `outputs/`.
-- No se ejecuta en esta fase documental.
+- El JSON full es snapshot portable/auditable; para análisis local, preferir el SQLite derivado.
 
 ## Roadmap de validación
 

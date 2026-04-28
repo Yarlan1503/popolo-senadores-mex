@@ -8,10 +8,10 @@ import pytest
 
 from popolo_senadores import __version__
 from popolo_senadores.cli import main
-from popolo_senadores.export import export_popolo, write_json
+from popolo_senadores.export import export_popolo, export_sqlite, write_json
 from popolo_senadores.ids import party_id, person_id, vote_event_id, vote_id
 from popolo_senadores.normalize import normalize_gender, normalize_party, normalize_vote
-from popolo_senadores.validate import validate_export
+from popolo_senadores.validate import validate_export, validate_sqlite
 
 
 def test_import_version() -> None:
@@ -27,7 +27,9 @@ def test_cli_help_lists_subcommands(capsys: pytest.CaptureFixture[str]) -> None:
     assert "ETL standalone" in output
     assert "inspect-source" in output
     assert "export" in output
+    assert "export-sqlite" in output
     assert "validate" in output
+    assert "validate-sqlite" in output
 
 
 def test_cli_requires_subcommand() -> None:
@@ -86,6 +88,82 @@ def test_cli_export_validate_fixture(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert main(["validate", "--db", str(db_path), "--input", str(out_path)]) == 0
     output = capsys.readouterr().out
     assert '"sample": true' in output
+
+
+def test_export_sqlite_schema_counts_and_fks(tmp_path: Path) -> None:
+    db_path = _build_fixture_db(tmp_path / "senado.db")
+    out_path = tmp_path / "sample-popolo.db"
+
+    data = export_sqlite(db_path, out_path, limit_votaciones=1)
+
+    assert out_path.exists()
+    with sqlite3.connect(out_path) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        assert {
+            "metadata",
+            "persons",
+            "organizations",
+            "memberships",
+            "vote_events",
+            "votes",
+        } <= tables
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("SELECT COUNT(*) FROM persons").fetchone()[0] == len(data["persons"])
+        assert conn.execute("SELECT COUNT(*) FROM organizations").fetchone()[0] == len(data["organizations"])
+        assert conn.execute("SELECT COUNT(*) FROM memberships").fetchone()[0] == len(data["memberships"])
+        assert conn.execute("SELECT COUNT(*) FROM vote_events").fetchone()[0] == len(data["vote_events"])
+        assert conn.execute("SELECT COUNT(*) FROM votes").fetchone()[0] == len(data["votes"])
+        assert conn.execute("SELECT COUNT(*) FROM votes WHERE party_id IS NOT NULL").fetchone()[0] == 3
+
+
+def test_export_sqlite_uses_closed_organization_classification(tmp_path: Path) -> None:
+    db_path = _build_fixture_db(tmp_path / "senado.db")
+    out_path = tmp_path / "sample-popolo.db"
+
+    export_sqlite(db_path, out_path, limit_votaciones=1)
+
+    with sqlite3.connect(out_path) as conn:
+        classifications = {
+            row[0] for row in conn.execute("SELECT DISTINCT classification FROM organizations")
+        }
+        assert classifications == {"legislature", "legislative_term", "party"}
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO organizations (id, name, classification) VALUES (?, ?, ?)",
+                ("organization/bad", "Bad", "club"),
+            )
+
+
+def test_validate_sqlite_accepts_export(tmp_path: Path) -> None:
+    db_path = _build_fixture_db(tmp_path / "senado.db")
+    out_path = tmp_path / "sample-popolo.db"
+
+    export_sqlite(db_path, out_path, limit_votaciones=1)
+    result = validate_sqlite(out_path)
+
+    assert result["ok"] is True
+    assert result["counts"]["votes"] == 3
+
+
+def test_cli_export_sqlite_validate_sqlite_smoke(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_path = _build_fixture_db(tmp_path / "senado.db")
+    out_path = tmp_path / "sample-popolo.db"
+
+    assert main(["export-sqlite", "--db", str(db_path), "--out", str(out_path), "--limit-votaciones", "1"]) == 0
+    assert out_path.exists()
+    assert main(["validate-sqlite", "--input", str(out_path)]) == 0
+    output = capsys.readouterr().out
+    assert '"sample": true' in output
+    assert '"ok": true' in output
 
 
 def test_validate_rejects_duplicate_ids(tmp_path: Path) -> None:

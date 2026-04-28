@@ -7,6 +7,7 @@ interna sin exigir cobertura total de la base fuente.
 
 from __future__ import annotations
 
+import sqlite3
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from popolo_senadores.export import read_json
 from popolo_senadores.ids import person_id
 from popolo_senadores.normalize import normalize_vote
 from popolo_senadores.source import connect_readonly, fetch_all, fetch_one_value
+from popolo_senadores.sqlite_writer import ORGANIZATION_CLASSIFICATIONS, VOTE_OPTIONS
 
 
 COLLECTIONS_WITH_IDS = ("persons", "organizations", "memberships", "vote_events", "votes")
@@ -137,11 +139,110 @@ def validate_export(db_path: str | Path, input_path: str | Path) -> dict[str, An
     }
 
 
+def validate_sqlite(input_path: str | Path) -> dict[str, Any]:
+    """Valida integridad interna de un export SQLite relacional."""
+    path = Path(input_path).expanduser().resolve()
+    errors: list[str] = []
+    warnings: list[str] = []
+    required_tables = {
+        "metadata",
+        "persons",
+        "organizations",
+        "memberships",
+        "vote_events",
+        "votes",
+    }
+    counts = dict.fromkeys(sorted(required_tables), 0)
+
+    if not path.is_file():
+        return {
+            "input_path": str(path),
+            "counts": counts,
+            "errors": [f"No existe el SQLite exportado: {path}"],
+            "warnings": warnings,
+            "ok": False,
+        }
+
+    with sqlite3.connect(path) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        missing_tables = sorted(required_tables - tables)
+        if missing_tables:
+            errors.append(f"faltan tablas requeridas: {missing_tables!r}")
+        for table in sorted(required_tables & tables):
+            counts[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+        if not missing_tables:
+            fk_violations = [dict(row) for row in conn.execute("PRAGMA foreign_key_check")]
+            if fk_violations:
+                errors.append(f"foreign_key_check reporta violaciones: {fk_violations!r}")
+
+            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                errors.append(f"integrity_check={integrity!r}")
+
+            bad_orgs = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT DISTINCT classification FROM organizations "
+                    "WHERE classification NOT IN ({})".format(_sql_placeholders(ORGANIZATION_CLASSIFICATIONS)),
+                    ORGANIZATION_CLASSIFICATIONS,
+                )
+            ]
+            if bad_orgs:
+                errors.append(f"organizations classification fuera de vocabulario: {bad_orgs!r}")
+
+            bad_votes = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT DISTINCT option FROM votes WHERE option NOT IN ({})".format(
+                        _sql_placeholders(VOTE_OPTIONS)
+                    ),
+                    VOTE_OPTIONS,
+                )
+            ]
+            if bad_votes:
+                errors.append(f"votes option fuera de vocabulario: {bad_votes!r}")
+
+            duplicate_votes = [
+                tuple(row)
+                for row in conn.execute(
+                    """
+                    SELECT vote_event_id, voter_id, COUNT(*) AS n
+                    FROM votes
+                    GROUP BY vote_event_id, voter_id
+                    HAVING n > 1
+                    """
+                )
+            ]
+            if duplicate_votes:
+                errors.append(f"votes duplicados por evento/votante: {duplicate_votes[:10]!r}")
+
+    return {
+        "input_path": str(path),
+        "counts": counts,
+        "errors": errors,
+        "warnings": warnings,
+        "ok": not errors,
+    }
+
+
 def _list(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
     value = data.get(key, [])
     if not isinstance(value, list):
         raise ValueError(f"Campo {key!r} debe ser una lista")
     return value
+
+
+def _sql_placeholders(values: tuple[str, ...]) -> str:
+    return ",".join("?" for _ in values)
 
 
 def _ids(items: list[dict[str, Any]]) -> set[Any]:

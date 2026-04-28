@@ -14,7 +14,7 @@ Formalizar el contrato local como `popolo-adapted/senado-mex` y documentarlo en:
 docs/schema/popolo-adapted-senado-mex.md
 ```
 
-El contrato acepta una salida conservadora con estas decisiones explícitas:
+El contrato acepta una representación conservadora con estas decisiones explícitas:
 
 - `senador_id` se conserva como identificador operativo local de la fuente Senado, no como identidad universal de persona.
 - No se inventan `motion`, `motion_text` ni `title` cuando la fuente no los contiene; los eventos usan `label` técnico.
@@ -26,9 +26,18 @@ El contrato acepta una salida conservadora con estas decisiones explícitas:
 - Si un evento tiene votos, sus `counts` deben coincidir con los votos asociados. Eventos sin votos son warning, no error.
 - Partidos vacíos/unknown y personas sin perfil completo son warnings, no bloqueos.
 
+## Extensión implementada: SQLite derivado
+
+Se añade una capa SQLite relacional con `export-sqlite` y `validate-sqlite`:
+
+- `export-sqlite` consume la representación Popolo adaptada ya transformada y la materializa en tablas relacionales; no reinterpreta la fuente Senado.
+- `validate-sqlite` valida integridad interna del archivo derivado: tablas requeridas, claves foráneas, `integrity_check`, vocabularios contractuales y duplicados voto-evento/votante.
+- El JSON full se mantiene como snapshot portable/auditable; no es el formato principal para análisis local.
+- Parquet/DuckDB quedan fuera de alcance porque no están implementados.
+
 ## Alcance de esta decisión
 
-Esta fase es solo documental/trazabilidad:
+La fase original fue documental/trazabilidad:
 
 - Se crea el ADR.
 - Se crea el contrato documental.
@@ -37,11 +46,13 @@ Esta fase es solo documental/trazabilidad:
 - No se ejecuta export full.
 - No se modifica `/home/cachorro/Documentos/Proyectos/camara-senadores-mex`.
 
+La extensión SQLite posterior conserva el mismo contrato lógico y solo añade una materialización derivada bajo `outputs/`.
+
 ## Consecuencias
 
 - El proyecto puede comunicar con precisión que produce `popolo-adapted/senado-mex`, evitando prometer conformidad Popolo estricta.
 - La validación futura puede evolucionar sin ambigüedad: warnings para límites de fuente/dataset y errores para violaciones contractuales.
-- El export full sigue bloqueado hasta que se autorice explícitamente y exista validación suficiente.
+- El export full JSON debe comunicarse como snapshot portable/auditable. La consulta analítica local debe orientarse al SQLite derivado mientras no exista otra capa implementada.
 
 ## Rollback exacto de esta fase
 
