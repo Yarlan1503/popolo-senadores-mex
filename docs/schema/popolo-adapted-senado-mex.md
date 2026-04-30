@@ -138,6 +138,7 @@ Reglas:
 Para eventos con votos asociados:
 
 - `vote_events[].counts` debe coincidir exactamente con el conteo de `votes[]` del mismo `vote_event_id` agrupado por `option`.
+- La cobertura contra la fuente se valida sobre el universo senatorial conservado en `votos_nominales`: filas nominales del Senado (`Sen.`). No debe compararse contra el total AJAX bruto mixto cuando ese total incluye filas de Diputados (`Dip.`), porque esas filas quedan fuera del contrato `popolo-adapted/senado-mex`.
 
 Para eventos sin votos asociados:
 
@@ -223,6 +224,7 @@ Un export full no usa límite y debe cubrir todos los eventos y votos fuente.
 En full:
 
 - Los conteos de `vote_events`, `votes` y `persons` deben coincidir con el universo fuente esperado.
+- Para `votes`, el universo fuente esperado excluye filas AJAX de Diputados (`Dip.`) y conserva filas senatoriales (`Sen.`) materializadas en `votos_nominales`.
 - Puede generar artefactos grandes bajo `outputs/`.
 - El JSON full es snapshot portable/auditable; para análisis local, preferir el SQLite derivado.
 
