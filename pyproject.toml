@@ -3,6 +3,7 @@ name = "popolo-senadores-mex"
 version = "0.1.0"
 description = "ETL standalone para generar salidas Popolo del Senado de México."
 readme = "README.md"
+license = "GPL-3.0-or-later"
 requires-python = ">=3.13"
 dependencies = []
 

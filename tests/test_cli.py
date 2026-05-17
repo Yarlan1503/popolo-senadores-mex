@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from copy import deepcopy
 from pathlib import Path
@@ -150,6 +151,65 @@ def test_validate_sqlite_accepts_export(tmp_path: Path) -> None:
 
     assert result["ok"] is True
     assert result["counts"]["votes"] == 3
+    assert result["mode"] == "sample"
+
+
+def test_validate_sqlite_rejects_full_metric_mismatch(tmp_path: Path) -> None:
+    db_path = _build_fixture_db(tmp_path / "senado.db")
+    out_path = tmp_path / "full-popolo.db"
+
+    export_sqlite(db_path, out_path)
+    result = validate_sqlite(out_path)
+
+    assert result["ok"] is False
+    assert result["mode"] == "full"
+    assert _has_error(result, "conteo SQLite full persons")
+    assert _has_error(result, "conteo SQLite full votes")
+
+
+def test_validate_sqlite_warns_known_non_blocking_cases(tmp_path: Path) -> None:
+    db_path = _build_fixture_db(tmp_path / "senado.db")
+    out_path = tmp_path / "sample-popolo.db"
+
+    export_sqlite(db_path, out_path, limit_votaciones=1)
+    result = validate_sqlite(out_path)
+
+    assert result["ok"] is True
+    assert result["warning_counts"]["votes_unknown"] == 1
+    assert result["warning_counts"]["persons_profile_missing"] == 1
+    assert _has_warning(result, "votes con option unknown")
+    assert _has_warning(result, "persons sin perfil fuente completo")
+
+
+def test_validate_sqlite_rejects_counts_json_mismatch(tmp_path: Path) -> None:
+    db_path = _build_fixture_db(tmp_path / "senado.db")
+    out_path = tmp_path / "sample-popolo.db"
+
+    export_sqlite(db_path, out_path, limit_votaciones=1)
+    with sqlite3.connect(out_path) as conn:
+        conn.execute(
+            "UPDATE vote_events SET counts_json = ? WHERE id = ?",
+            (json.dumps({"yes": 999}), "vote-event/senado/1"),
+        )
+        conn.commit()
+    result = validate_sqlite(out_path)
+
+    assert result["ok"] is False
+    assert _has_error(result, "counts de vote-event/senado/1 no coinciden")
+
+
+def test_validate_sqlite_rejects_missing_contract_metadata(tmp_path: Path) -> None:
+    db_path = _build_fixture_db(tmp_path / "senado.db")
+    out_path = tmp_path / "sample-popolo.db"
+
+    export_sqlite(db_path, out_path, limit_votaciones=1)
+    with sqlite3.connect(out_path) as conn:
+        conn.execute("DELETE FROM metadata WHERE key = 'schema'")
+        conn.commit()
+    result = validate_sqlite(out_path)
+
+    assert result["ok"] is False
+    assert _has_error(result, "metadata.schema inválido o ausente")
 
 
 def test_cli_export_sqlite_validate_sqlite_smoke(

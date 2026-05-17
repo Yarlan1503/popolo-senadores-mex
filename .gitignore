@@ -11,6 +11,25 @@ __pycache__/
 .ty/
 .coverage
 htmlcov/
+.tox/
+.nox/
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Logs y temporales
+*.log
+*.tmp
+*.temp
+tmp/
+temp/
 
 # Build artifacts
 build/
@@ -22,11 +41,19 @@ dist/
 *.db-*
 *.sqlite
 *.sqlite3
+*.duckdb
+*.parquet
 data/raw/
 data/interim/
 data/processed/
 outputs/
 exports/
+
+# Outputs de notebooks y reportes locales
+.ipynb_checkpoints/
+*.nb.html
+notebooks/output*/
+notebooks/outputs*/
 
 # Sistema / editor
 .DS_Store

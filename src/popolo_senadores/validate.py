@@ -7,6 +7,7 @@ interna sin exigir cobertura total de la base fuente.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections import Counter
 from pathlib import Path
@@ -37,6 +38,13 @@ DOCUMENTED_EXTRAS_KEYS = {
     "source_id",
     "tipo_eleccion",
     "year",
+}
+EXPECTED_SQLITE_FULL_COUNTS = {
+    "persons": 737,
+    "organizations": 17,
+    "memberships": 737,
+    "vote_events": 4993,
+    "votes": 454094,
 }
 FABRICATED_TEXT_MARKERS = {
     "",
@@ -140,7 +148,12 @@ def validate_export(db_path: str | Path, input_path: str | Path) -> dict[str, An
 
 
 def validate_sqlite(input_path: str | Path) -> dict[str, Any]:
-    """Valida integridad interna de un export SQLite relacional."""
+    """Valida fail-closed un export SQLite relacional.
+
+    Los samples se detectan por ``metadata.limits.limit_votaciones`` y validan
+    integridad interna. Los exports full, además, deben conservar las métricas
+    contractuales esperadas para la capa local principal.
+    """
     path = Path(input_path).expanduser().resolve()
     errors: list[str] = []
     warnings: list[str] = []
@@ -153,11 +166,18 @@ def validate_sqlite(input_path: str | Path) -> dict[str, Any]:
         "votes",
     }
     counts = dict.fromkeys(sorted(required_tables), 0)
+    warning_counts: dict[str, int] = {}
+    metadata: dict[str, Any] = {}
+    mode = "unknown"
 
     if not path.is_file():
         return {
             "input_path": str(path),
             "counts": counts,
+            "mode": mode,
+            "sample": None,
+            "expected_counts": EXPECTED_SQLITE_FULL_COUNTS,
+            "warning_counts": warning_counts,
             "errors": [f"No existe el SQLite exportado: {path}"],
             "warnings": warnings,
             "ok": False,
@@ -180,6 +200,25 @@ def validate_sqlite(input_path: str | Path) -> dict[str, Any]:
             counts[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
 
         if not missing_tables:
+            metadata = _read_sqlite_metadata(conn, errors)
+            mode = _sqlite_mode(metadata)
+
+            if metadata.get("schema") != "popolo-adapted/senado-mex":
+                errors.append(
+                    "metadata.schema inválido o ausente: "
+                    f"{metadata.get('schema')!r}; esperado='popolo-adapted/senado-mex'"
+                )
+            source_metadata = metadata.get("source")
+            if not isinstance(source_metadata, dict):
+                errors.append("metadata.source ausente o no objeto")
+            else:
+                if source_metadata.get("type") != "sqlite":
+                    errors.append(f"metadata.source.type inválido: {source_metadata.get('type')!r}")
+                if source_metadata.get("read_mode") != "read-only":
+                    errors.append(
+                        f"metadata.source.read_mode inválido: {source_metadata.get('read_mode')!r}"
+                    )
+
             fk_violations = [dict(row) for row in conn.execute("PRAGMA foreign_key_check")]
             if fk_violations:
                 errors.append(f"foreign_key_check reporta violaciones: {fk_violations!r}")
@@ -225,9 +264,20 @@ def validate_sqlite(input_path: str | Path) -> dict[str, Any]:
             if duplicate_votes:
                 errors.append(f"votes duplicados por evento/votante: {duplicate_votes[:10]!r}")
 
+            _validate_sqlite_event_counts(conn, errors, warnings)
+            _add_sqlite_warning_counts(conn, warnings, warning_counts)
+
+            if mode == "full":
+                for table, expected in EXPECTED_SQLITE_FULL_COUNTS.items():
+                    _expect_equal(errors, f"conteo SQLite full {table}", counts[table], expected)
+
     return {
         "input_path": str(path),
         "counts": counts,
+        "mode": mode,
+        "sample": mode == "sample",
+        "expected_counts": EXPECTED_SQLITE_FULL_COUNTS,
+        "warning_counts": warning_counts,
         "errors": errors,
         "warnings": warnings,
         "ok": not errors,
@@ -243,6 +293,95 @@ def _list(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
 
 def _sql_placeholders(values: tuple[str, ...]) -> str:
     return ",".join("?" for _ in values)
+
+
+def _read_sqlite_metadata(conn: sqlite3.Connection, errors: list[str]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {}
+    rows = conn.execute("SELECT key, value_json FROM metadata").fetchall()
+    for row in rows:
+        key = row["key"]
+        try:
+            metadata[key] = json.loads(row["value_json"])
+        except json.JSONDecodeError as exc:
+            errors.append(f"metadata {key!r} contiene JSON inválido: {exc}")
+    return metadata
+
+
+def _sqlite_mode(metadata: dict[str, Any]) -> str:
+    limits = metadata.get("limits")
+    if isinstance(limits, dict) and limits.get("limit_votaciones") is not None:
+        return "sample"
+    return "full"
+
+
+def _validate_sqlite_event_counts(
+    conn: sqlite3.Connection, errors: list[str], warnings: list[str]
+) -> None:
+    observed_counts = {
+        row["vote_event_id"]: json.loads(row["counts_json"])
+        for row in conn.execute("SELECT id AS vote_event_id, counts_json FROM vote_events")
+    }
+    vote_counts: dict[str, Counter[str]] = {}
+    for row in conn.execute(
+        "SELECT vote_event_id, option, COUNT(*) AS n FROM votes GROUP BY vote_event_id, option"
+    ):
+        vote_counts.setdefault(row["vote_event_id"], Counter())[row["option"]] = int(row["n"])
+
+    for event_id, observed in observed_counts.items():
+        expected = dict(sorted(vote_counts.get(event_id, Counter()).items()))
+        if not expected:
+            warnings.append(f"vote_event {event_id} no tiene votos asociados")
+            continue
+        if observed != expected:
+            errors.append(
+                f"counts de {event_id} no coinciden con votes: "
+                f"observado={observed!r}, esperado={expected!r}"
+            )
+
+
+def _add_sqlite_warning_counts(
+    conn: sqlite3.Connection, warnings: list[str], warning_counts: dict[str, int]
+) -> None:
+    warning_counts["votes_unknown"] = int(
+        conn.execute("SELECT COUNT(*) FROM votes WHERE option = 'unknown'").fetchone()[0]
+    )
+    warning_counts["vote_events_without_votes"] = int(
+        conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM vote_events AS event
+            WHERE NOT EXISTS (SELECT 1 FROM votes AS vote WHERE vote.vote_event_id = event.id)
+            """
+        ).fetchone()[0]
+    )
+    warning_counts["persons_profile_missing"] = int(
+        conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM persons
+            WHERE json_extract(extras_json, '$.profile_missing') = 1
+            """
+        ).fetchone()[0]
+    )
+    warning_counts["votes_empty_party"] = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM votes WHERE party_raw IS NULL OR trim(party_raw) = ''"
+        ).fetchone()[0]
+    )
+
+    if warning_counts["votes_unknown"]:
+        warnings.append(f"votes con option unknown: {warning_counts['votes_unknown']}")
+    if warning_counts["vote_events_without_votes"]:
+        warnings.append(
+            f"vote_events sin votos asociados: {warning_counts['vote_events_without_votes']}"
+        )
+    if warning_counts["persons_profile_missing"]:
+        warnings.append(
+            "persons sin perfil fuente completo: "
+            f"{warning_counts['persons_profile_missing']}"
+        )
+    if warning_counts["votes_empty_party"]:
+        warnings.append(f"votes con partido vacío/unknown: {warning_counts['votes_empty_party']}")
 
 
 def _ids(items: list[dict[str, Any]]) -> set[Any]:
